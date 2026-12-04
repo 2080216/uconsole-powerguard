@@ -34,6 +34,7 @@ DEFAULTS = {
     "LONG_PRESS_S": "2.5",    # hold time that counts as "shutdown": 1, 1.5, 2 or 2.5 s
     "HARD_OFF_S": "10",       # PMIC's own hard power-off on hold: 4, 6, 8 or 10 s
     "PMIC_LOST_S": "15",      # on battery: clean shutdown if the PMIC stays gone this long (0 = never)
+    "BATTERY_MAX_MHZ": "1500",  # on battery: cap CPU clock (cuts current spikes/sag); 0 = no cap
     "POLL_S": "0.5",
     "DRYRUN": "0",
 }
@@ -230,6 +231,24 @@ def reinit_screen():
 
 
 # ---------------------------------------------------------------- actions
+def set_cpu_cap(on_battery):
+    """Cap the CPU clock on battery to limit current spikes; restore the maximum on AC."""
+    cap_mhz = int(float(CONF["BATTERY_MAX_MHZ"]))
+    if cap_mhz <= 0:
+        return
+    for pol in glob.glob("/sys/devices/system/cpu/cpufreq/policy*"):
+        try:
+            hw_min = int(open(f"{pol}/cpuinfo_min_freq").read())
+            hw_max = int(open(f"{pol}/cpuinfo_max_freq").read())
+            target = max(hw_min, min(hw_max, cap_mhz * 1000)) if on_battery else hw_max
+            with open(f"{pol}/scaling_max_freq", "w") as f:
+                f.write(str(target))
+        except (OSError, ValueError) as e:
+            log(f"CPU cap: {pol}: {e}")
+            return
+    log(f"CPU max clock {'capped to ' + str(cap_mhz) + ' MHz (on battery)' if on_battery else 'restored to full speed (on AC)'}")
+
+
 def shutdown(reason):
     log(f"SHUTDOWN: {reason}")
     if DRYRUN:
@@ -250,6 +269,7 @@ def main():
     pmic_lost_s = float(CONF["PMIC_LOST_S"])
     pmic_up, low_since, last_bat = True, None, 0.0
     gone_since, on_battery = None, False
+    cap_state = None  # last CPU-cap state applied (None = not yet)
     recent = []  # (t, V, A) battery samples from the last ~10 s
     while True:
         st = rd(REG_IRQ_STATUS3)
@@ -277,6 +297,9 @@ def main():
             b = battery()
             if b:
                 on_battery = b[1]
+                if on_battery != cap_state:
+                    set_cpu_cap(on_battery)
+                    cap_state = on_battery
                 recent.append((now, b[0], b[2]))
                 recent = [r for r in recent if now - r[0] <= 10]
             if not pmic_up:

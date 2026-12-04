@@ -79,6 +79,7 @@ It needs wiedehopf's readsb and tar1090 installed first; the installer says how.
 | `PMIC_VOFF` | 3.0 | PMIC hard cutoff (2.6–3.3 V). **Keep it below `LOW_V`** |
 | `LONG_PRESS_S` | 2.5 | Hold time that triggers shutdown (1 / 1.5 / 2 / 2.5) |
 | `HARD_OFF_S` | 10 | PMIC hard-off hold time (4 / 6 / 8 / 10) |
+| `BATTERY_MAX_MHZ` | 1500 | On battery: cap the CPU clock to cut current spikes, which cause voltage sag, speaker static and PMIC dropouts. Full speed returns on AC. `0` = no cap |
 | `PMIC_LOST_S` | 15 | On battery: clean shutdown if the PMIC drops out (dark screen) and stays gone this long. `0` = never |
 | `DRYRUN` | 0 | `1` = log instead of shutting down |
 
