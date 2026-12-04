@@ -19,6 +19,7 @@ A small Python service (no dependencies beyond `i2c-tools`) that:
 |---|---|
 | Power button held **~2.5 s** | Fast, clean `systemctl poweroff`, done while the PMIC is still alive, so power is actually cut. The button is detected by **polling the PMIC's IRQ status register** (`0x4A`, long-press flag) over I2C, so it works without the IRQ line. |
 | Battery below **`LOW_V`** (default 3.10 V) for 30 s while discharging | Clean shutdown before the PMIC cutoff can strand the device. |
+| PMIC drops out **on battery** (heavy load sag, e.g. add-on boards drawing 3+ A) | Logs the minimum voltage and peak current from the last 10 s, then shuts down cleanly after `PMIC_LOST_S`. Otherwise the CM keeps running blind and dies uncleanly minutes later, which can corrupt files. |
 | PMIC power-cycled anyway (e.g. a 10 s hold) | Once it answers again (short press), it restores the rail registers saved at boot and re-initialises the DSI panel (`wlr-randr` or `xrandr` off/on). |
 | Every start / PMIC return | Applies the PMIC settings: `V_OFF`, long-press time, hard-off time. |
 
@@ -61,6 +62,7 @@ It adds a WirePlumber rule (`session.suspend-timeout-seconds = 0` for the onboar
 | `PMIC_VOFF` | 3.0 | PMIC hard cutoff (2.6–3.3 V). **Keep it below `LOW_V`** |
 | `LONG_PRESS_S` | 2.5 | Hold time that triggers shutdown (1 / 1.5 / 2 / 2.5) |
 | `HARD_OFF_S` | 10 | PMIC hard-off hold time (4 / 6 / 8 / 10) |
+| `PMIC_LOST_S` | 15 | On battery: clean shutdown if the PMIC drops out (dark screen) and stays gone this long. `0` = never |
 | `DRYRUN` | 0 | `1` = log instead of shutting down |
 
 uConsole batteries sag a lot under load (about 0.3 V at 2.5 A on a full charge). If the unit shuts down with charge still left, lower `LOW_V`. If you still get black screens, raise both values.

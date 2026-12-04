@@ -33,6 +33,7 @@ DEFAULTS = {
     "PMIC_VOFF": "3.0",       # PMIC hard under-voltage cutoff, 2.6-3.3 V; keep below LOW_V
     "LONG_PRESS_S": "2.5",    # hold time that counts as "shutdown": 1, 1.5, 2 or 2.5 s
     "HARD_OFF_S": "10",       # PMIC's own hard power-off on hold: 4, 6, 8 or 10 s
+    "PMIC_LOST_S": "15",      # on battery: clean shutdown if the PMIC stays gone this long (0 = never)
     "POLL_S": "0.5",
     "DRYRUN": "0",
 }
@@ -114,12 +115,16 @@ BAT, AC = find_supplies()
 
 
 def battery():
-    """(voltage, on_battery) or None."""
+    """(voltage V, on_battery, current A) or None. Current is negative when discharging."""
     try:
         v = int(open(f"{BAT}/voltage_now").read()) / 1e6
         dis = open(f"{BAT}/status").read().strip() == "Discharging"
         ac = AC is not None and open(f"{AC}/online").read().strip() == "1"
-        return v, dis and not ac
+        try:
+            i = int(open(f"{BAT}/current_now").read()) / 1e6
+        except (OSError, ValueError):
+            i = 0.0
+        return v, dis and not ac, -abs(i) if dis else abs(i)
     except (OSError, TypeError, ValueError):
         return None
 
@@ -242,17 +247,40 @@ def main():
     if sync_rails_at_start():
         reinit_screen()
     wr(REG_IRQ_STATUS3, PEK_LONG)  # clear stale long-press flag
+    pmic_lost_s = float(CONF["PMIC_LOST_S"])
     pmic_up, low_since, last_bat = True, None, 0.0
+    gone_since, on_battery = None, False
+    recent = []  # (t, V, A) battery samples from the last ~10 s
     while True:
         st = rd(REG_IRQ_STATUS3)
         now = time.monotonic()
         if st is None:
             if pmic_up:
-                log("PMIC not responding (its rails, incl. LCD, are off); waiting for it")
+                gone_since = now
+                if recent:
+                    vmin = min(r[1] for r in recent)
+                    imax = max(-r[2] for r in recent)
+                    last = recent[-1]
+                    log(f"PMIC dropped out ({'on battery' if on_battery else 'on AC'}). "
+                        f"Last 10 s: min {vmin:.3f} V, max draw {imax:.2f} A; "
+                        f"last reading {last[1]:.3f} V {-last[2]:.2f} A")
+                else:
+                    log("PMIC not responding (its rails, incl. LCD, are off)")
             pmic_up = False
+            if on_battery and pmic_lost_s > 0 and gone_since and now - gone_since >= pmic_lost_s:
+                # The CM keeps running from the battery with the screen dark; it will
+                # die uncleanly later. Stop cleanly now to protect the filesystem.
+                if shutdown(f"PMIC gone {pmic_lost_s:.0f}s while on battery"):
+                    return
+                gone_since = None  # dry run: don't repeat every poll
         else:
+            b = battery()
+            if b:
+                on_battery = b[1]
+                recent.append((now, b[0], b[2]))
+                recent = [r for r in recent if now - r[0] <= 10]
             if not pmic_up:
-                pmic_up = True
+                pmic_up, gone_since = True, None
                 log("PMIC is back; restoring rails and settings")
                 time.sleep(0.5)
                 snap = load_snapshot()
@@ -268,7 +296,6 @@ def main():
                     return
             if now - last_bat >= 2:
                 last_bat = now
-                b = battery()
                 if b and b[1] and b[0] < LOW_V:
                     low_since = low_since or now
                     if now - low_since >= LOW_HOLD_S:
