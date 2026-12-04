@@ -27,7 +27,7 @@ The PMIC's own 10 s hard power-off is kept as a last resort.
 ## Install
 
 ```bash
-git clone https://github.com/<you>/uconsole-powerguard
+git clone https://github.com/2080216/uconsole-powerguard
 cd uconsole-powerguard
 sudo ./install.sh                 # or: sudo ./install.sh --with-battlog
 ```
