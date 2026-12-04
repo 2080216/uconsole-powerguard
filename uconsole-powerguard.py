@@ -35,6 +35,7 @@ DEFAULTS = {
     "HARD_OFF_S": "10",       # PMIC's own hard power-off on hold: 4, 6, 8 or 10 s
     "PMIC_LOST_S": "15",      # on battery: clean shutdown if the PMIC stays gone this long (0 = never)
     "BATTERY_MAX_MHZ": "1500",  # on battery: cap CPU clock (cuts current spikes/sag); 0 = no cap
+    "WARN_PCT": "35,30",      # on battery: desktop notification when the battery % falls to each level
     "POLL_S": "0.5",
     "DRYRUN": "0",
 }
@@ -231,6 +232,36 @@ def reinit_screen():
 
 
 # ---------------------------------------------------------------- actions
+def notify(summary, body, urgency="normal"):
+    """Desktop notification to the logged-in graphical user (best effort)."""
+    log(f"notify: {summary} - {body}")
+    s = graphical_session()
+    if not s:
+        return
+    user, env, _ = s
+    env = dict(env, DBUS_SESSION_BUS_ADDRESS=f"unix:path={env['XDG_RUNTIME_DIR']}/bus")
+    try:
+        subprocess.run(["runuser", "-u", user, "--", "notify-send", "-u", urgency, "-i", "battery-caution",
+                        "-a", "uConsole power guard", summary, body],
+                       env=env, capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def warn_levels():
+    try:
+        return sorted({int(x) for x in CONF["WARN_PCT"].split(",") if x.strip()}, reverse=True)
+    except ValueError:
+        return []
+
+
+def battery_pct():
+    try:
+        return int(open(f"{BAT}/capacity").read())
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 def set_cpu_cap(on_battery):
     """Cap the CPU clock on battery to limit current spikes; restore the maximum on AC."""
     cap_mhz = int(float(CONF["BATTERY_MAX_MHZ"]))
@@ -270,6 +301,7 @@ def main():
     pmic_up, low_since, last_bat = True, None, 0.0
     gone_since, on_battery = None, False
     cap_state = None  # last CPU-cap state applied (None = not yet)
+    warned, last_warn_check = set(), 0.0  # battery-% warnings already shown this discharge
     recent = []  # (t, V, A) battery samples from the last ~10 s
     while True:
         st = rd(REG_IRQ_STATUS3)
@@ -300,6 +332,20 @@ def main():
                 if on_battery != cap_state:
                     set_cpu_cap(on_battery)
                     cap_state = on_battery
+                if not on_battery:
+                    warned.clear()
+                elif now - last_warn_check >= 10:
+                    last_warn_check = now
+                    pct, levels = battery_pct(), warn_levels()
+                    due = [l for l in levels if pct is not None and pct <= l and l not in warned]
+                    if due:
+                        lvl = min(due)  # only the most urgent level reached
+                        warned.update(l for l in levels if l >= lvl)
+                        final = lvl == min(levels)
+                        notify(f"Battery {pct}%",
+                               "Plug in now: the uConsole may shut down at any moment." if final
+                               else "Plug in soon: the uConsole may cut out under heavy load.",
+                               "critical" if final else "normal")
                 recent.append((now, b[0], b[2]))
                 recent = [r for r in recent if now - r[0] <= 10]
             if not pmic_up:
