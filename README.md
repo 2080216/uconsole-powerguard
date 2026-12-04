@@ -1,0 +1,82 @@
+# uconsole-powerguard
+
+Reliable **power-button shutdown** and **low-battery shutdown** for the ClockworkPi uConsole, plus automatic recovery from the "screen lit but black, have to pull the batteries" state.
+
+## The problem
+
+On some uConsole builds, the AXP22x PMIC's interrupt line never reaches the compute module. This was seen on a CM5 adapter: `/proc/interrupts` shows `axp20x-pek-dbf`/`dbr` stuck at 0–1. As a result:
+
+- **Linux never sees the power button.** Pressing or holding it does nothing in software.
+- **Holding it only triggers the PMIC's own hard-off.** That turns off the PMIC's rails, including the LCD, but **the compute module keeps running straight from the battery**. You're left with a lit but black screen and a device you can only reset by removing the batteries.
+- **Low battery does the same thing.** When the voltage reaches the PMIC's under-voltage cutoff (`V_OFF`), the rails drop while the CM keeps running.
+- **When the PMIC comes back** (after a short press), several LDO rails (ALDO1/2, DLDO2-4) are disabled and reset to default voltages. The kernel doesn't notice, so the panel stays dark.
+
+## What this does
+
+A small Python service (no dependencies beyond `i2c-tools`) that:
+
+| Situation | Action |
+|---|---|
+| Power button held **~2.5 s** | Fast, clean `systemctl poweroff`, done while the PMIC is still alive, so power is actually cut. The button is detected by **polling the PMIC's IRQ status register** (`0x4A`, long-press flag) over I2C, so it works without the IRQ line. |
+| Battery below **`LOW_V`** (default 3.10 V) for 30 s while discharging | Clean shutdown before the PMIC cutoff can strand the device. |
+| PMIC power-cycled anyway (e.g. a 10 s hold) | Once it answers again (short press), it restores the rail registers saved at boot and re-initialises the DSI panel (`wlr-randr` or `xrandr` off/on). |
+| Every start / PMIC return | Applies the PMIC settings: `V_OFF`, long-press time, hard-off time. |
+
+The PMIC's own 10 s hard power-off is kept as a last resort.
+
+## Install
+
+```bash
+git clone https://github.com/<you>/uconsole-powerguard
+cd uconsole-powerguard
+sudo ./install.sh                 # or: sudo ./install.sh --with-battlog
+```
+
+`--with-battlog` also installs a logger that writes battery voltage, current and % to `/var/log/battlog.csv` every 5 s. Each line is fsync'd, so after an unexpected power loss the last line before `# boot` shows the voltage at which the unit died. It's useful for tuning `LOW_V`.
+
+**Test:** hold the power button for about 3 s and let go. The unit should shut down and the power LED should go off.
+
+Logs: `journalctl -u uconsole-powerguard`
+
+## Configuration
+
+`/etc/default/uconsole-powerguard`, then `sudo systemctl restart uconsole-powerguard`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `LOW_V` | 3.10 | Shutdown voltage, measured **under load** |
+| `LOW_HOLD_S` | 30 | How long it must stay below `LOW_V` |
+| `PMIC_VOFF` | 3.0 | PMIC hard cutoff (2.6–3.3 V). **Keep it below `LOW_V`** |
+| `LONG_PRESS_S` | 2.5 | Hold time that triggers shutdown (1 / 1.5 / 2 / 2.5) |
+| `HARD_OFF_S` | 10 | PMIC hard-off hold time (4 / 6 / 8 / 10) |
+| `DRYRUN` | 0 | `1` = log instead of shutting down |
+
+uConsole batteries sag a lot under load (about 0.3 V at 2.5 A on a full charge). If the unit shuts down with charge still left, lower `LOW_V`. If you still get black screens, raise both values.
+
+## Compatibility
+
+- **Tested on:** uConsole with **CM5** (AXP221/223 at I2C `0x34`), Raspberry Pi OS with labwc (Wayland), kernel 7.x.
+- **Should work on:** other compute modules using the same AXP22x PMIC. The I2C bus, battery supply and DSI output are auto-detected. If your build already delivers PMIC button events to Linux, this is harmless; logind still handles the key as before.
+- **Rail restore:** uses a snapshot taken at service start, when the display is known to be working. It is stored in `/var/lib/uconsole-powerguard/pmic-rails.json`. DCDC voltages are never written.
+
+Please open an issue with your module, OS and `journalctl -u uconsole-powerguard` output if it misbehaves.
+
+## Uninstall
+
+```bash
+sudo ./uninstall.sh
+```
+
+## PMIC register notes (AXP22x)
+
+| Reg | Use here |
+|---|---|
+| `0x10`, `0x12`, `0x13` | Rail enables (restored after a PMIC power-cycle) |
+| `0x15`–`0x1C`, `0x28`–`0x2A` | LDO voltages (restored) |
+| `0x31` bits 2:0 | `V_OFF` = 2.6 V + 0.1 V × n |
+| `0x36` | 5:4 long-press time, 3 hard-off enable, 1:0 hard-off time |
+| `0x4A` bit 0 | Long-press IRQ status (polled, write 1 to clear) |
+
+## License
+
+MIT

@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""uconsole-powerguard: reliable power button / low-battery shutdown for the
+ClockworkPi uConsole (AXP221/AXP223/AXP228 PMIC).
+
+Why this exists
+---------------
+On some uConsole builds (seen on a CM5 adapter) the AXP PMIC's interrupt line
+never reaches the SoC, so Linux never sees the power button. Holding the button
+then only triggers the PMIC's own hard-off, which drops the PMIC's rails
+(including the LCD) while the compute module keeps running from the battery:
+you get a lit but black screen and have to pull the batteries.
+
+What it does
+------------
+* Polls the PMIC's IRQ status register for the "long press" flag and performs a
+  fast, clean shutdown while the PMIC is still alive (so power really cuts).
+* Shuts down cleanly when the battery stays below LOW_V while discharging,
+  before the PMIC's own under-voltage cutoff drops the rails.
+* If the PMIC power-cycles anyway, it restores the rail settings it had at boot
+  and re-initialises the display once the PMIC answers again.
+
+Configuration: /etc/default/uconsole-powerguard (see that file).
+"""
+import glob, json, os, pwd, re, subprocess, time
+
+CONF_FILE = "/etc/default/uconsole-powerguard"
+STATE_DIR = "/var/lib/uconsole-powerguard"
+SNAPSHOT = f"{STATE_DIR}/pmic-rails.json"
+
+DEFAULTS = {
+    "LOW_V": "3.10",          # clean shutdown below this battery voltage (V) ...
+    "LOW_HOLD_S": "30",       # ... sustained this long while discharging (s)
+    "PMIC_VOFF": "3.0",       # PMIC hard under-voltage cutoff, 2.6-3.3 V; keep below LOW_V
+    "LONG_PRESS_S": "2.5",    # hold time that counts as "shutdown": 1, 1.5, 2 or 2.5 s
+    "HARD_OFF_S": "10",       # PMIC's own hard power-off on hold: 4, 6, 8 or 10 s
+    "POLL_S": "0.5",
+    "DRYRUN": "0",
+}
+
+# AXP22x registers
+REG_PEK = 0x36
+REG_VOFF = 0x31
+REG_IRQ_STATUS3 = 0x4A
+PEK_LONG = 0x01
+# Rail registers saved at boot and restored after a PMIC power-cycle.
+# Voltages first, then enables (0x10 last). DCDC voltages are deliberately not touched.
+RAIL_VOLT_REGS = [0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x28, 0x29, 0x2A]
+RAIL_EN_REGS = [0x12, 0x13, 0x10]
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def load_conf():
+    conf = dict(DEFAULTS)
+    try:
+        for line in open(CONF_FILE):
+            m = re.match(r"\s*([A-Z_]+)\s*=\s*\"?([^\"#\s]*)", line)
+            if m and m.group(1) in conf:
+                conf[m.group(1)] = m.group(2)
+    except OSError:
+        pass
+    return conf
+
+
+CONF = load_conf()
+LOW_V = float(CONF["LOW_V"])
+LOW_HOLD_S = float(CONF["LOW_HOLD_S"])
+POLL_S = float(CONF["POLL_S"])
+DRYRUN = CONF["DRYRUN"] == "1"
+
+
+# ---------------------------------------------------------------- PMIC access
+def find_pmic():
+    for d in glob.glob("/sys/bus/i2c/devices/*-0034"):
+        try:
+            if open(f"{d}/name").read().startswith("axp"):
+                return os.path.basename(d).split("-")[0]
+        except OSError:
+            pass
+    raise SystemExit("No AXP PMIC found at I2C address 0x34")
+
+
+BUS = find_pmic()
+
+
+def rd(reg):
+    r = subprocess.run(["i2cget", "-f", "-y", BUS, "0x34", hex(reg)],
+                       capture_output=True, text=True)
+    return int(r.stdout, 16) if r.returncode == 0 else None
+
+
+def wr(reg, val):
+    return subprocess.run(["i2cset", "-f", "-y", BUS, "0x34", hex(reg), hex(val)],
+                          capture_output=True).returncode == 0
+
+
+def find_supplies():
+    bat = ac = None
+    for d in glob.glob("/sys/class/power_supply/*"):
+        try:
+            t = open(f"{d}/type").read().strip()
+        except OSError:
+            continue
+        if t == "Battery" and bat is None:
+            bat = d
+        elif t == "Mains" and ac is None:
+            ac = d
+    return bat, ac
+
+
+BAT, AC = find_supplies()
+
+
+def battery():
+    """(voltage, on_battery) or None."""
+    try:
+        v = int(open(f"{BAT}/voltage_now").read()) / 1e6
+        dis = open(f"{BAT}/status").read().strip() == "Discharging"
+        ac = AC is not None and open(f"{AC}/online").read().strip() == "1"
+        return v, dis and not ac
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+# ------------------------------------------------------------ PMIC settings
+def apply_settings():
+    voff = min(max(round((float(CONF["PMIC_VOFF"]) - 2.6) / 0.1), 0), 7)
+    lp = {"1": 0, "1.5": 1, "2": 2, "2.5": 3}.get(CONF["LONG_PRESS_S"], 3)
+    ho = {"4": 0, "6": 1, "8": 2, "10": 3}.get(CONF["HARD_OFF_S"], 3)
+    v = rd(REG_VOFF)
+    if v is not None:
+        wr(REG_VOFF, (v & 0xF8) | voff)
+    v = rd(REG_PEK)
+    if v is not None:
+        # keep power-on time (7:6) and PWROK delay (2); set long-press (5:4),
+        # enable hard-off (3) and its time (1:0)
+        wr(REG_PEK, (v & 0xC4) | (lp << 4) | 0x08 | ho)
+
+
+def read_rails():
+    vals = {r: rd(r) for r in RAIL_VOLT_REGS + RAIL_EN_REGS}
+    return None if None in vals.values() else vals
+
+
+def save_snapshot(vals):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(SNAPSHOT, "w") as f:
+        json.dump({hex(k): v for k, v in vals.items()}, f)
+
+
+def load_snapshot():
+    try:
+        return {int(k, 16): v for k, v in json.load(open(SNAPSHOT)).items()}
+    except (OSError, ValueError):
+        return None
+
+
+def rails_missing(cur, snap):
+    """True if any rail enabled in the snapshot is now disabled."""
+    return any(snap[r] & ~cur[r] for r in RAIL_EN_REGS)
+
+
+def restore_rails(snap):
+    for r in RAIL_VOLT_REGS + RAIL_EN_REGS:
+        if rd(r) != snap[r]:
+            wr(r, snap[r])
+
+
+def sync_rails_at_start():
+    """At service start the system has booted with a working display, so the
+    current rail state is the reference - unless the PMIC already lost it."""
+    cur, snap = read_rails(), load_snapshot()
+    if cur is None:
+        return False
+    if snap and rails_missing(cur, snap):
+        log("PMIC rails are off compared to saved snapshot; restoring")
+        restore_rails(snap)
+        return True
+    save_snapshot(cur)
+    return False
+
+
+# ---------------------------------------------------------------- display
+def graphical_session():
+    """Return (user, env, kind) for the running desktop session, or None."""
+    for comp in ("labwc", "wayfire", "sway", "Xorg", "Xwayland"):
+        r = subprocess.run(["pgrep", "-o", "-x", comp], capture_output=True, text=True)
+        if r.returncode != 0:
+            continue
+        pid = r.stdout.split()[0]
+        uid = os.stat(f"/proc/{pid}").st_uid
+        user = pwd.getpwuid(uid).pw_name
+        env = dict(os.environ, XDG_RUNTIME_DIR=f"/run/user/{uid}")
+        if comp.startswith("X") and comp != "Xwayland":
+            env.update(DISPLAY=":0", XAUTHORITY=os.path.join(pwd.getpwuid(uid).pw_dir, ".Xauthority"))
+            return user, env, "x11"
+        socks = sorted(glob.glob(f"/run/user/{uid}/wayland-[0-9]"))
+        if socks:
+            env["WAYLAND_DISPLAY"] = os.path.basename(socks[0])
+            return user, env, "wayland"
+    return None
+
+
+def reinit_screen():
+    s = graphical_session()
+    if not s:
+        log("no graphical session found; skipping display re-init")
+        return
+    user, env, kind = s
+    tool = "wlr-randr" if kind == "wayland" else "xrandr"
+    run = lambda *a: subprocess.run(["runuser", "-u", user, "--", tool, *a], env=env,
+                                    capture_output=True, text=True, timeout=10)
+    out = run().stdout if kind == "wayland" else run("--query").stdout
+    names = re.findall(r"^(DSI-\d+)", out, re.M)
+    if not names:
+        log(f"no DSI output found via {tool}")
+        return
+    for name in names:
+        run("--output", name, "--off")
+        time.sleep(1.5)
+        run("--output", name, "--on" if kind == "wayland" else "--auto")
+    log(f"display re-initialised ({', '.join(names)})")
+
+
+# ---------------------------------------------------------------- actions
+def shutdown(reason):
+    log(f"SHUTDOWN: {reason}")
+    if DRYRUN:
+        log("(DRYRUN=1: not shutting down)")
+        return False
+    subprocess.run(["wall", f"uconsole-powerguard: shutting down ({reason})"])
+    os.sync()
+    subprocess.run(["systemctl", "poweroff", "--force"])  # fast; still unmounts cleanly
+    return True
+
+
+def main():
+    log(f"PMIC on i2c-{BUS}, battery={BAT}, ac={AC}, LOW_V={LOW_V} V, dryrun={DRYRUN}")
+    apply_settings()
+    if sync_rails_at_start():
+        reinit_screen()
+    wr(REG_IRQ_STATUS3, PEK_LONG)  # clear stale long-press flag
+    pmic_up, low_since, last_bat = True, None, 0.0
+    while True:
+        st = rd(REG_IRQ_STATUS3)
+        now = time.monotonic()
+        if st is None:
+            if pmic_up:
+                log("PMIC not responding (its rails, incl. LCD, are off); waiting for it")
+            pmic_up = False
+        else:
+            if not pmic_up:
+                pmic_up = True
+                log("PMIC is back; restoring rails and settings")
+                time.sleep(0.5)
+                snap = load_snapshot()
+                if snap:
+                    restore_rails(snap)
+                apply_settings()
+                wr(REG_IRQ_STATUS3, PEK_LONG)
+                reinit_screen()
+                continue
+            if st & PEK_LONG:
+                wr(REG_IRQ_STATUS3, PEK_LONG)
+                if shutdown("power button held"):
+                    return
+            if now - last_bat >= 2:
+                last_bat = now
+                b = battery()
+                if b and b[1] and b[0] < LOW_V:
+                    low_since = low_since or now
+                    if now - low_since >= LOW_HOLD_S:
+                        if shutdown(f"battery {b[0]:.2f} V below {LOW_V} V for {LOW_HOLD_S:.0f}s"):
+                            return
+                else:
+                    low_since = None
+        time.sleep(POLL_S)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,9 @@
+[Unit]
+Description=Battery voltage logger (uconsole-powerguard extra)
+
+[Service]
+ExecStart=/usr/local/bin/battlog.sh
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
