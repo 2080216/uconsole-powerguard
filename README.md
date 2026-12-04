@@ -51,6 +51,23 @@ extras/speaker-noclick/install.sh      # undo: extras/speaker-noclick/uninstall.
 
 It adds a WirePlumber rule (`session.suspend-timeout-seconds = 0` for the onboard PWM audio sink) and a small user service that opens the output once at login. It needs PipeWire with WirePlumber ≥ 0.5. It's tested on CM5 (RP1 audio); the CM4 (`bcm2835_audio`) rule is included but untested.
 
+## Extra: aircraft map that follows your GPS
+
+For an RTL-SDR (e.g. the HackerGadgets AIO v2 board) plus a GPS on gpsd. It's a live ADS-B map ([readsb](https://github.com/wiedehopf/readsb) + [tar1090](https://github.com/wiedehopf/tar1090)) where your receiver marker and range rings move with you.
+
+```bash
+sudo extras/aircraft-map/install.sh                         # undo: sudo extras/aircraft-map/uninstall.sh
+sudo extras/aircraft-map/install.sh --disable-readsb-boot   # also stop readsb grabbing the SDR at boot
+```
+
+- **readsb** gets `--net-connector 127.0.0.1,2947,gpsd_in`, so it reads the receiver position from gpsd and writes `gpsd.json`.
+- **tar1090**'s `config.js` gets a small poller that moves the receiver marker when you've moved more than about 5 m. The block is marked so the uninstaller can remove it, and tar1090 keeps `config.js` across its own updates.
+- **An "Aircraft Map" menu entry** powers the AIO SDR rail (if `aiov2_ctl` is present), starts readsb and opens the map centred on you (`?lockDotCentered`). It stops readsb when you close the window. It refuses to start while SDR++/Gqrx/CubicSDR are open, because only one program can use an RTL-SDR at a time.
+
+**Why `--disable-readsb-boot`:** a readsb that is always running holds the RTL-SDR, so SDR++ etc. show an empty spectrum (`usb_claim_interface error -6`). With this option, readsb only runs while the map is open.
+
+It needs wiedehopf's readsb and tar1090 installed first; the installer says how. tar1090 can be installed while readsb is stopped: `sudo bash install.sh /run/readsb`.
+
 ## Configuration
 
 `/etc/default/uconsole-powerguard`, then `sudo systemctl restart uconsole-powerguard`.

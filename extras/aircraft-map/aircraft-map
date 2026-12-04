@@ -1,0 +1,17 @@
+#!/bin/bash
+# Aircraft Map: start readsb on the SDR, show tar1090 following your GPS position,
+# stop readsb when the window closes so the SDR is free for other apps (SDR++ etc).
+notify(){ command -v notify-send >/dev/null && notify-send -i airplane-mode "Aircraft Map" "$1"; echo "$1"; }
+for app in sdrpp sdrpp-brown gqrx CubicSDR; do
+  pgrep -x "$app" >/dev/null && { notify "$app is using the SDR. Close it first, then open Aircraft Map again."; exit 1; }
+done
+# HackerGadgets AIO v2: make sure the SDR rail is powered (no-op elsewhere)
+command -v aiov2_ctl >/dev/null && sudo -n aiov2_ctl SDR on >/dev/null 2>&1 && sleep 1
+sudo -n systemctl start readsb || { notify "Could not start readsb (needs passwordless sudo for systemctl)."; exit 1; }
+for i in $(seq 1 10); do [ -s /run/readsb/aircraft.json ] && break; sleep 1; done
+BROWSER=$(command -v chromium || command -v chromium-browser)
+# Own profile so this call blocks until the map window is closed.
+"$BROWSER" --app="http://localhost/tar1090/?lockDotCentered" --user-data-dir="$HOME/.config/aircraft-map-chromium" \
+  --no-first-run --no-default-browser-check --class=aircraft-map >/dev/null 2>&1
+sudo -n systemctl stop readsb
+notify "Aircraft Map closed; SDR is free again."
