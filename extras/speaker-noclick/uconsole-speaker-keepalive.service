@@ -1,0 +1,12 @@
+[Unit]
+Description=Open the uConsole speaker output once so it never suspends (prevents amp clicks)
+After=wireplumber.service pipewire.service
+Requires=wireplumber.service
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 3
+ExecStart=/bin/sh -c 'timeout 1 pw-cat --playback --raw --format s16 --rate 48000 --channels 2 - < /dev/zero; exit 0'
+
+[Install]
+WantedBy=wireplumber.service

@@ -38,6 +38,18 @@ sudo ./install.sh                 # or: sudo ./install.sh --with-battlog
 
 Logs: `journalctl -u uconsole-powerguard`
 
+## Extra: stop the speakers clicking
+
+If the speakers click randomly, especially on battery, this is probably the cause: PipeWire suspends the PWM audio output after a few seconds of silence. While suspended, the output pins sit at fixed levels instead of mid-level (measured on CM5: left 0 V, right 3.3 V). Every suspend/resume makes the speaker amplifier pop.
+
+The fix keeps the output open and streaming silence. It costs about 0.2% of one CPU core. Install it as your **normal user**, without sudo:
+
+```bash
+extras/speaker-noclick/install.sh      # undo: extras/speaker-noclick/uninstall.sh
+```
+
+It adds a WirePlumber rule (`session.suspend-timeout-seconds = 0` for the onboard PWM audio sink) and a small user service that opens the output once at login. It needs PipeWire with WirePlumber ≥ 0.5. It's tested on CM5 (RP1 audio); the CM4 (`bcm2835_audio`) rule is included but untested.
+
 ## Configuration
 
 `/etc/default/uconsole-powerguard`, then `sudo systemctl restart uconsole-powerguard`.

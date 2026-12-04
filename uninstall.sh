@@ -7,5 +7,6 @@ for s in uconsole-powerguard battlog; do
 done
 rm -f /usr/local/bin/uconsole-powerguard.py /usr/local/bin/battlog.sh
 rm -rf /var/lib/uconsole-powerguard
+echo "(The speaker click extra is per-user: run extras/speaker-noclick/uninstall.sh as your normal user.)"
 systemctl daemon-reload
 echo "Removed. Config left at /etc/default/uconsole-powerguard; PMIC settings revert on next full power loss."
