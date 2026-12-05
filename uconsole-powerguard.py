@@ -31,6 +31,7 @@ DEFAULTS = {
     "LOW_V": "3.10",          # clean shutdown below this battery voltage (V) ...
     "LOW_HOLD_S": "30",       # ... sustained this long while discharging (s)
     "PMIC_VOFF": "3.0",       # PMIC hard under-voltage cutoff, 2.6-3.3 V; keep below LOW_V
+    "BATTERY_MAH": "0",       # fuel-gauge capacity (mAh) so 0% matches where your load cuts out; 0 = leave as is
     "LONG_PRESS_S": "2.5",    # hold time that counts as "shutdown": 1, 1.5, 2 or 2.5 s
     "HARD_OFF_S": "10",       # PMIC's own hard power-off on hold: 4, 6, 8 or 10 s
     "PMIC_LOST_S": "15",      # on battery: clean shutdown if the PMIC stays gone this long (0 = never)
@@ -144,6 +145,18 @@ def apply_settings():
         # keep power-on time (7:6) and PWROK delay (2); set long-press (5:4),
         # enable hard-off (3) and its time (1:0)
         wr(REG_PEK, (v & 0xC4) | (lp << 4) | 0x08 | ho)
+    try:
+        mah = int(float(CONF["BATTERY_MAH"]))
+    except ValueError:
+        mah = 0
+    if 500 <= mah <= 40000:
+        # AXP22x 0xE0/0xE1: bit15 = value valid, bits14:0 = capacity / 1.456 mAh
+        want = 0x8000 | min(0x7FFF, round(mah / 1.456))
+        hi, lo = rd(0xE0), rd(0xE1)
+        if hi is not None and lo is not None and ((hi << 8) | lo) != want:
+            wr(0xE0, want >> 8)
+            wr(0xE1, want & 0xFF)
+            log(f"fuel gauge capacity set to {mah} mAh")
 
 
 def read_rails():

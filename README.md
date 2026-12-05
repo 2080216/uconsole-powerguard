@@ -98,6 +98,7 @@ sudo extras/trackball-left-click/install.sh      # undo: sudo extras/trackball-l
 |---|---|---|
 | `LOW_V` | 3.10 | Shutdown voltage, measured **under load** |
 | `LOW_HOLD_S` | 30 | How long it must stay below `LOW_V` |
+| `BATTERY_MAH` | 0 | Fuel-gauge capacity (mAh). Set it to the mAh your battery actually delivers from 100% to the guard's shutdown under your usual load, so 0% means empty. The chip rated 6,700 mAh cells, but only ~4,600 mAh was usable at ~1.75 A before the voltage sag cut out. `0` = leave the chip's value |
 | `PMIC_VOFF` | 3.0 | PMIC hard cutoff (2.6–3.3 V). **Keep it below `LOW_V`** |
 | `LONG_PRESS_S` | 2.5 | Hold time that triggers shutdown (1 / 1.5 / 2 / 2.5) |
 | `HARD_OFF_S` | 10 | PMIC hard-off hold time (4 / 6 / 8 / 10) |
