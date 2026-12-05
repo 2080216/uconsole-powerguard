@@ -1,0 +1,26 @@
+#!/bin/bash
+# cpu-boost: full CPU speed on battery (overrides uconsole-powerguard's BATTERY_MAX_MHZ cap).
+#   cpu-boost            toggle
+#   cpu-boost on|off     set
+#   cpu-boost status     show
+# Resets to the battery cap at every boot (/run is cleared).
+FLAG=/run/uconsole-powerguard/full-speed
+SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo -n"
+khz(){ cat /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 2>/dev/null; }
+say(){ echo "$1"; [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && command -v notify-send >/dev/null && \
+       notify-send -a "CPU Boost" -i "${2:-cpu}" "CPU Boost" "$1" 2>/dev/null; true; }
+state(){ [ -e "$FLAG" ] && echo on || echo off; }
+case "${1:-toggle}" in
+  toggle) [ "$(state)" = on ] && set -- off || set -- on ;;
+esac
+case "$1" in
+  on)  $SUDO install -D -m 644 /dev/null "$FLAG" || { echo "needs sudo"; exit 1; } ;;
+  off) $SUDO rm -f "$FLAG" || { echo "needs sudo"; exit 1; } ;;
+  status) ;;
+  *) echo "usage: cpu-boost [on|off|toggle|status]"; exit 1 ;;
+esac
+[ "$1" != status ] && sleep 1.5   # the guard applies changes within ~0.5 s
+MHZ=$(( $(khz) / 1000 ))
+if [ "$(state)" = on ]; then say "Boost ON: full speed on battery (max ${MHZ} MHz). Uses more power; can cause static and cut-outs on a low battery." battery-caution
+else CAP=$(sed -n 's/^BATTERY_MAX_MHZ=\([0-9]*\).*/\1/p' /etc/default/uconsole-powerguard 2>/dev/null); CAP=${CAP:-1500}
+     say "Boost OFF: battery saving (${CAP} MHz max on battery, full speed on the charger)." battery; fi

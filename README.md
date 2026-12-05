@@ -39,6 +39,18 @@ sudo ./install.sh                 # or: sudo ./install.sh --with-battlog
 
 Logs: `journalctl -u uconsole-powerguard`
 
+## CPU boost (full speed on battery)
+
+On battery the guard caps the CPU at `BATTERY_MAX_MHZ`, because current spikes from a fast CPU sag the cells, which causes speaker static and power-chip cut-outs. When you need full power on battery, toggle it off:
+
+```bash
+cpu-boost            # toggle (also in the app menu as "CPU Boost", with a notification)
+cpu-boost on|off     # set
+cpu-boost status
+```
+
+Boost always resets to off at boot (the flag lives in `/run`), so you can't forget it and drain the battery. On a low battery, boost makes static and cut-outs more likely.
+
 ## Extra: stop the speakers clicking
 
 If the speakers click randomly, especially on battery, this is probably the cause: PipeWire suspends the PWM audio output after a few seconds of silence. While suspended, the output pins sit at fixed levels instead of mid-level (measured on CM5: left 0 V, right 3.3 V). Every suspend/resume makes the speaker amplifier pop.

@@ -262,8 +262,17 @@ def battery_pct():
         return None
 
 
-def set_cpu_cap(on_battery):
-    """Cap the CPU clock on battery to limit current spikes; restore the maximum on AC."""
+# `cpu-boost on` creates this flag: full CPU speed even on battery. /run is cleared at boot,
+# so the battery cap always comes back after a restart.
+BOOST_FLAG = "/run/uconsole-powerguard/full-speed"
+
+
+def boost_on():
+    return os.path.exists(BOOST_FLAG)
+
+
+def set_cpu_cap(cap, reason=""):
+    """cap=True: limit the CPU clock (on battery). cap=False: full speed."""
     cap_mhz = int(float(CONF["BATTERY_MAX_MHZ"]))
     if cap_mhz <= 0:
         return
@@ -271,13 +280,13 @@ def set_cpu_cap(on_battery):
         try:
             hw_min = int(open(f"{pol}/cpuinfo_min_freq").read())
             hw_max = int(open(f"{pol}/cpuinfo_max_freq").read())
-            target = max(hw_min, min(hw_max, cap_mhz * 1000)) if on_battery else hw_max
+            target = max(hw_min, min(hw_max, cap_mhz * 1000)) if cap else hw_max
             with open(f"{pol}/scaling_max_freq", "w") as f:
                 f.write(str(target))
         except (OSError, ValueError) as e:
             log(f"CPU cap: {pol}: {e}")
             return
-    log(f"CPU max clock {'capped to ' + str(cap_mhz) + ' MHz (on battery)' if on_battery else 'restored to full speed (on AC)'}")
+    log(f"CPU max clock {'capped to ' + str(cap_mhz) + ' MHz' if cap else 'full speed'} ({reason})")
 
 
 def shutdown(reason):
@@ -329,9 +338,12 @@ def main():
             b = battery()
             if b:
                 on_battery = b[1]
-                if on_battery != cap_state:
-                    set_cpu_cap(on_battery)
-                    cap_state = on_battery
+                boost = boost_on()
+                want_cap = on_battery and not boost
+                if want_cap != cap_state:
+                    set_cpu_cap(want_cap, "on battery" if want_cap else
+                                ("boost on, on battery" if on_battery else "on AC"))
+                    cap_state = want_cap
                 if not on_battery:
                     warned.clear()
                 elif now - last_warn_check >= 10:

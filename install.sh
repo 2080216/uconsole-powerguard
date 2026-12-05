@@ -9,6 +9,8 @@ ls /sys/bus/i2c/devices/*-0034/name >/dev/null 2>&1 && grep -q axp /sys/bus/i2c/
 install -m 755 uconsole-powerguard.py /usr/local/bin/uconsole-powerguard.py
 [ -f /etc/default/uconsole-powerguard ] || install -m 644 uconsole-powerguard.conf /etc/default/uconsole-powerguard
 install -m 644 systemd/uconsole-powerguard.service /etc/systemd/system/
+install -m 755 cpu-boost /usr/local/bin/cpu-boost
+install -m 644 systemd/cpu-boost.desktop /usr/share/applications/cpu-boost.desktop
 if [ "$1" = "--with-battlog" ]; then
   install -m 755 extras/battlog.sh /usr/local/bin/battlog.sh
   install -m 644 extras/battlog.service /etc/systemd/system/

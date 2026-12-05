@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=CPU Boost
+Comment=Toggle full CPU speed on battery (uconsole-powerguard)
+Exec=/usr/local/bin/cpu-boost toggle
+Icon=cpu
+Terminal=false
+Categories=System;Settings;
