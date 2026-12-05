@@ -68,6 +68,14 @@ sudo extras/aircraft-map/install.sh --disable-readsb-boot   # also stop readsb g
 
 It needs wiedehopf's readsb and tar1090 installed first; the installer says how. tar1090 can be installed while readsb is stopped: `sudo bash install.sh /run/readsb`.
 
+## Extra: trackball press = left click
+
+The uConsole trackball press sends a **middle click** (HID button 3), which pastes the selection or opens links in a new tab. This udev hwdb rule remaps it to **left click** for the uConsole keyboard only (USB `feed:0000`). It works in every app, applies immediately and survives reboots. The trade-off is that there's no middle click.
+
+```bash
+sudo extras/trackball-left-click/install.sh      # undo: sudo extras/trackball-left-click/uninstall.sh
+```
+
 ## Configuration
 
 `/etc/default/uconsole-powerguard`, then `sudo systemctl restart uconsole-powerguard`.

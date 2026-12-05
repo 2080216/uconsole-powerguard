@@ -1,0 +1,3 @@
+# ClockworkPi uConsole keyboard: make the trackball press (HID button 3 = middle) a left click
+evdev:input:b0003vFEEDp0000*
+ KEYBOARD_KEY_90003=btn_left
