@@ -49,6 +49,8 @@ cpu-boost on|off     # set
 cpu-boost status
 ```
 
+**Taskbar button:** a lightning bolt in the panel tray, yellow when boost is on and grey when it's off. Left-click toggles; right-click opens a menu with ON/OFF and the current CPU speed. It starts at login (`/etc/xdg/autostart/cpu-boost-tray.desktop`, needs `python3-pyqt6`).
+
 Boost always resets to off at boot (the flag lives in `/run`), so you can't forget it and drain the battery. On a low battery, boost makes static and cut-outs more likely.
 
 ## Extra: stop the speakers clicking

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CPU Boost tray button
+Comment=Taskbar button to toggle full CPU speed on battery (uconsole-powerguard)
+Exec=sh -c 'sleep 4; exec /usr/local/bin/cpu-boost-tray'
+Icon=cpu
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

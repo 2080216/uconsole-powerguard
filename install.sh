@@ -11,6 +11,9 @@ install -m 755 uconsole-powerguard.py /usr/local/bin/uconsole-powerguard.py
 install -m 644 systemd/uconsole-powerguard.service /etc/systemd/system/
 install -m 755 cpu-boost /usr/local/bin/cpu-boost
 install -m 644 systemd/cpu-boost.desktop /usr/share/applications/cpu-boost.desktop
+python3 -c "import PyQt6.QtWidgets" 2>/dev/null || apt-get install -y python3-pyqt6
+install -m 755 cpu-boost-tray /usr/local/bin/cpu-boost-tray
+install -m 644 systemd/cpu-boost-tray.desktop /etc/xdg/autostart/cpu-boost-tray.desktop
 if [ "$1" = "--with-battlog" ]; then
   install -m 755 extras/battlog.sh /usr/local/bin/battlog.sh
   install -m 644 extras/battlog.service /etc/systemd/system/

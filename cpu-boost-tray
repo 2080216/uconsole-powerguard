@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""CPU Boost tray button for uconsole-powerguard.
+
+Left-click: toggle full CPU speed on battery.  Right-click: menu.
+Yellow bolt = boost ON (full speed on battery); grey bolt = battery saving.
+"""
+import os
+import subprocess
+import sys
+
+from PyQt6.QtCore import QPointF, Qt, QTimer
+from PyQt6.QtGui import QAction, QBrush, QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+FLAG = "/run/uconsole-powerguard/full-speed"
+CPUFREQ = "/sys/devices/system/cpu/cpufreq/policy0"
+BOOST_CMD = "/usr/local/bin/cpu-boost"
+
+
+def read(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def on_battery():
+    for d in os.listdir("/sys/class/power_supply"):
+        p = f"/sys/class/power_supply/{d}"
+        if read(f"{p}/type") == "Mains" and read(f"{p}/online") == "1":
+            return False
+    return True
+
+
+def bolt_icon(fill, ring):
+    """Draw a lightning bolt in a circle (original simple artwork)."""
+    pm = QPixmap(64, 64)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(QColor(ring), 4))
+    p.setBrush(QBrush(QColor(30, 30, 30, 200)))
+    p.drawEllipse(4, 4, 56, 56)
+    bolt = QPolygonF([QPointF(36, 8), QPointF(18, 36), QPointF(30, 36),
+                      QPointF(26, 56), QPointF(46, 26), QPointF(34, 26), QPointF(40, 8)])
+    p.setPen(QPen(QColor(20, 20, 20), 2))
+    p.setBrush(QBrush(QColor(fill)))
+    p.drawPolygon(bolt)
+    p.end()
+    return QIcon(pm)
+
+
+class BoostTray:
+    def __init__(self, app):
+        self.app = app
+        self.icon_on = bolt_icon("#ffd21f", "#ffb000")
+        self.icon_off = bolt_icon("#8a8a8a", "#5a5a5a")
+        self.tray = QSystemTrayIcon(self.icon_off)
+        self.tray.activated.connect(self.on_activated)
+
+        self.menu = QMenu()
+        self.status_action = QAction("…")
+        self.status_action.setEnabled(False)
+        self.menu.addAction(self.status_action)
+        self.menu.addSeparator()
+        self.act_on = QAction("Boost ON (full speed on battery)")
+        self.act_on.triggered.connect(lambda: self.run("on"))
+        self.menu.addAction(self.act_on)
+        self.act_off = QAction("Boost OFF (battery saving)")
+        self.act_off.triggered.connect(lambda: self.run("off"))
+        self.menu.addAction(self.act_off)
+        self.menu.addSeparator()
+        quit_action = QAction("Hide this button")
+        quit_action.triggered.connect(app.quit)
+        self.menu.addAction(quit_action)
+        self.tray.setContextMenu(self.menu)
+
+        self.timer = QTimer()
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(2000)
+        self.refresh()
+        self.tray.show()
+
+    def run(self, arg):
+        subprocess.Popen([BOOST_CMD, arg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        QTimer.singleShot(1800, self.refresh)
+
+    def on_activated(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:  # left-click
+            self.run("toggle")
+
+    def refresh(self):
+        boost = os.path.exists(FLAG)
+        try:
+            mhz = int(read(f"{CPUFREQ}/scaling_max_freq", "0")) // 1000
+        except ValueError:
+            mhz = 0
+        src = "battery" if on_battery() else "charger"
+        mode = "Boost ON - full speed on battery" if boost else "Boost OFF - battery saving"
+        text = f"{mode}\nCPU max {mhz} MHz (on {src})\nLeft-click to toggle"
+        self.tray.setIcon(self.icon_on if boost else self.icon_off)
+        self.tray.setToolTip(text)
+        self.status_action.setText(f"{'ON' if boost else 'OFF'}: CPU max {mhz} MHz, on {src}")
+        self.act_on.setEnabled(not boost)
+        self.act_off.setEnabled(boost)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    app.setApplicationName("cpu-boost-tray")
+    app.setDesktopFileName("cpu-boost-tray")
+    tray_holder = BoostTray(app)  # noqa: F841  (keep a reference)
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
