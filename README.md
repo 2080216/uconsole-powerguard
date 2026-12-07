@@ -65,6 +65,15 @@ extras/speaker-noclick/install.sh      # undo: extras/speaker-noclick/uninstall.
 
 It adds a WirePlumber rule (`session.suspend-timeout-seconds = 0` for the onboard PWM audio sink) and a small user service that opens the output once at login. It needs PipeWire with WirePlumber ≥ 0.5. It's tested on CM5 (RP1 audio); the CM4 (`bcm2835_audio`) rule is included but untested.
 
+**No sound at all, and the volume menu shows "Dummy Output"?** Then another program has opened the sound card directly, ahead of PipeWire. Check with `sudo fuser -v /dev/snd/*`: only `pipewire` should be listed. A common culprit is **fluidsynth**. Debian enables its user service automatically when it's installed as a dependency (for example by RetroPie's ScummVM), and from the next boot it holds the speaker. ScummVM doesn't need the service, so turn it off:
+
+```bash
+systemctl --user disable --now fluidsynth && systemctl --user mask fluidsynth
+systemctl --user restart wireplumber
+```
+
+The installer warns if it finds this. Also tested with ClockworkPi's `clockworkpi-audio` 1.3 update (its headphone/speaker switch service), where the speaker sink is named `alsa_output.platform-rp1_audio_out_simple_card_0.stereo-fallback`, which the rule still matches.
+
 ## Extra: aircraft map that follows your GPS
 
 For an RTL-SDR (e.g. the HackerGadgets AIO v2 board) plus a GPS on gpsd. It's a live ADS-B map ([readsb](https://github.com/wiedehopf/readsb) + [tar1090](https://github.com/wiedehopf/tar1090)) where your receiver marker and range rings move with you.
